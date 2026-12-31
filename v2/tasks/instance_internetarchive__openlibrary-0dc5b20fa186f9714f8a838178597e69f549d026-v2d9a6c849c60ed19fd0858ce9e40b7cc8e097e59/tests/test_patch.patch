@@ -1,9 +1,9 @@
 diff --git a/openlibrary/catalog/marc/tests/test_alternate_names.py b/openlibrary/catalog/marc/tests/test_alternate_names.py
 new file mode 100644
-index 000000000..587d4a187
+index 0000000000000000000000000000000000000000..2e04ffbdf03b48c767ba4e49a83cd3cc8d9d2664
 --- /dev/null
 +++ b/openlibrary/catalog/marc/tests/test_alternate_names.py
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,89 @@
 +import os
 +
 +import pytest
@@ -26,6 +26,36 @@ index 000000000..587d4a187
 +]
 +
 +
++def _multiple_alternate_names_record():
++    """Build a synthetic UTF-8 MARC record with linked 880 fields."""
++    def data_field(indicators, *subfields):
++        return indicators.encode('ascii') + b''.join(
++            b'\x1f' + code.encode('ascii') + value.encode('utf-8')
++            for code, value in subfields
++        )
++
++    fields = [
++        ('001', b'synthetic-alias-test'),
++        ('008', b'260101s2026    xx            000 0 eng d'),
++        ('100', data_field('1 ', ('6', '880-01'), ('a', 'Test Author'))),
++        ('245', data_field('10', ('a', 'Synthetic alternate-name test'))),
++        ('880', data_field('1 ', ('6', '100-01/$1'), ('a', 'テスト 著者'))),
++        ('880', data_field('1 ', ('6', '100-01/(3/r'), ('a', 'مؤلف تجريبي'))),
++        ('880', data_field('1 ', ('6', '100-01/$1'), ('a', 'テスト 著者'))),
++    ]
++    directory = bytearray()
++    payload = bytearray()
++    for tag, data in fields:
++        field = data + b'\x1e'
++        directory.extend(f'{tag}{len(field):04d}{len(payload):05d}'.encode('ascii'))
++        payload.extend(field)
++
++    base = 24 + len(directory) + 1
++    length = base + len(payload) + 1
++    leader = f'{length:05d}nam a22{base:05d} i 4500'.encode('ascii')
++    return leader + bytes(directory) + b'\x1e' + bytes(payload) + b'\x1d'
++
++
 +class TestAlternateNames:
 +    @pytest.mark.parametrize(
 +        'filename,expected',
@@ -36,6 +66,16 @@ index 000000000..587d4a187
 +        with open(os.path.join(TEST_DATA, filename), 'rb') as f:
 +            edition = read_edition(MarcBinary(f.read()))
 +        assert [a.get('alternate_names') for a in edition['authors']] == expected
++
++    def test_multiple_linked_names(self):
++        edition = read_edition(MarcBinary(_multiple_alternate_names_record()))
++        assert len(edition['authors']) == 1
++        author = edition['authors'][0]
++        assert author['name'] == 'Test Author'
++        # Order is not specified; sorting keeps duplicates visible.
++        assert sorted(author['alternate_names']) == sorted(
++            ['テスト 著者', 'مؤلف تجريبي']
++        )
 +
 +
 +class TestNameFromList:

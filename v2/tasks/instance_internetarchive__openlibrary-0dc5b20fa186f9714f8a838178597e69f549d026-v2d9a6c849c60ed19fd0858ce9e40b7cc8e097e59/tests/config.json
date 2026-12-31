@@ -5,7 +5,8 @@
     "openlibrary/catalog/marc/tests/test_alternate_names.py::TestNameFromList::test_name_from_list[single_char_trailing_dot_kept]",
     "openlibrary/catalog/marc/tests/test_alternate_names.py::TestNameFromList::test_name_from_list[trailing_dot_removed]",
     "openlibrary/catalog/marc/tests/test_alternate_names.py::TestNameFromList::test_name_from_list[passthrough]",
-    "openlibrary/catalog/marc/tests/test_alternate_names.py::TestNameFromList::test_name_from_list[separators_stripped]"
+    "openlibrary/catalog/marc/tests/test_alternate_names.py::TestNameFromList::test_name_from_list[separators_stripped]",
+    "openlibrary/catalog/marc/tests/test_alternate_names.py::TestAlternateNames::test_multiple_linked_names"
   ],
   "pass_to_pass": [
     "openlibrary/catalog/marc/tests/test_parse.py::TestParseMARCXML::test_xml[39002054008678.yale.edu]",
