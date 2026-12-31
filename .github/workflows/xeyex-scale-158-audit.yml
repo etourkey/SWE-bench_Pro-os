@@ -1,0 +1,172 @@
+name: XEYEX Scale AI 158 audit
+
+'on':
+  push:
+    branches:
+      - xeyex-scale-158-test
+    paths:
+      - '.github/workflows/xeyex-scale-158-audit.yml'
+      - 'v2/tasks/instance_internetarchive__openlibrary-0dc5b20fa186f9714f8a838178597e69f549d026-v2d9a6c849c60ed19fd0858ce9e40b7cc8e097e59/tests/**'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    # This audit is intentionally limited to your fork; do not include it in a PR.
+    if: github.repository == 'etourkey/SWE-bench_Pro-os'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout exact fork commit without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkout="$RUNNER_TEMP/scale-158-fork"
+          git init -q "$checkout"
+          git -C "$checkout" fetch --depth=1 --no-tags https://github.com/etourkey/SWE-bench_Pro-os.git "$GITHUB_SHA"
+          git -C "$checkout" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$checkout" rev-parse HEAD)" = "$GITHUB_SHA"
+          instance='instance_internetarchive__openlibrary-0dc5b20fa186f9714f8a838178597e69f549d026-v2d9a6c849c60ed19fd0858ce9e40b7cc8e097e59'
+          task="$checkout/v2/tasks/$instance"
+          for path in tests/config.json tests/test_patch.patch solution/gold_patch.diff; do
+            test -f "$task/$path"
+          done
+          printf 'TASK_DIR=%s\nIMAGE_TAG=%s\n' "$task" "ghcr.io/scaleapi/swe-bench_pro-v2:$instance" >> "$GITHUB_ENV"
+          echo "Fork commit: $GITHUB_SHA"
+
+      - name: Pull only the official task image
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h .
+          docker pull "$IMAGE_TAG"
+          image_id="$(docker image inspect --format '{{.Id}}' "$IMAGE_TAG")"
+          docker image inspect --format '{{json .RepoDigests}}' "$IMAGE_TAG"
+          printf 'TASK_IMAGE_ID=%s\n' "$image_id" >> "$GITHUB_ENV"
+
+      - name: Check baseline and reference against registered test IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit="$RUNNER_TEMP/scale-158-audit"
+          mkdir -p "$audit"
+          cat > "$audit/check.py" <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          import pytest
+
+          mode = os.environ["AUDIT_MODE"]
+          if mode not in {"baseline", "reference"}:
+              raise SystemExit("Invalid audit mode")
+          config = json.loads(Path("/task/tests/config.json").read_text())
+          fail_to_pass = config["fail_to_pass"]
+          pass_to_pass = config["pass_to_pass"]
+          expected = fail_to_pass + pass_to_pass
+          new_node = (
+              "openlibrary/catalog/marc/tests/test_alternate_names.py"
+              "::TestAlternateNames::test_multiple_linked_names"
+          )
+          if not (
+              len(fail_to_pass) == 7
+              and len(pass_to_pass) == 55
+              and new_node in fail_to_pass
+              and len(expected) == len(set(expected))
+          ):
+              raise SystemExit("Unexpected test manifest")
+          selected_files = set(config["selected_test_files_to_run"])
+          if any(node.split("::", 1)[0] not in selected_files for node in expected):
+              raise SystemExit("Node outside selected test files")
+
+          class Results:
+              def __init__(self):
+                  self.collected = []
+                  self.phases = {}
+                  self.collection_errors = []
+
+              def pytest_collection_finish(self, session):
+                  self.collected = [item.nodeid for item in session.items]
+
+              def pytest_collectreport(self, report):
+                  if report.failed:
+                      self.collection_errors.append(report.nodeid)
+
+              def pytest_runtest_logreport(self, report):
+                  self.phases.setdefault(report.nodeid, {})[report.when] = report.outcome
+
+          results = Results()
+          # Independent audit: explicitly run the registered pytest node IDs.
+          code = int(pytest.main(["-q", "--tb=short", *expected], plugins=[results]))
+          errors = []
+          if len(results.collected) != len(expected) or set(results.collected) != set(expected):
+              errors.append("Collected nodes do not match manifest")
+          if results.collection_errors:
+              errors.append("Collection errors: " + str(results.collection_errors))
+          expected_code = 1 if mode == "baseline" else 0
+          if code != expected_code:
+              errors.append(f"Unexpected pytest exit code: {code}; wanted {expected_code}")
+          passed = failed = 0
+          for node in expected:
+              phases = results.phases.get(node, {})
+              wanted = "failed" if mode == "baseline" and node in fail_to_pass else "passed"
+              if phases.get("setup") != "passed" or phases.get("teardown") != "passed":
+                  errors.append(f"{node}: setup/teardown not successful: {phases}")
+              actual = phases.get("call")
+              if actual != wanted:
+                  errors.append(f"{node}: wanted {wanted!r}, got {actual!r}")
+              if actual == "passed":
+                  passed += 1
+              elif actual == "failed":
+                  failed += 1
+          print("XEYEX_AUDIT " + json.dumps({
+              "mode": mode,
+              "expected_nodes": len(expected),
+              "collected_nodes": len(results.collected),
+              "passed_calls": passed,
+              "failed_calls": failed,
+              "new_test": results.phases.get(new_node, {}),
+              "errors": errors,
+              "matched_expectations": not errors,
+          }, ensure_ascii=False))
+          if errors:
+              raise SystemExit(1)
+          PY
+
+          cat > "$audit/run.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd /app
+          export PYTHONPATH=/app
+          export OL_CONFIG=/app/conf/openlibrary.yml
+          export PYTEST_XDIST_AUTO_NUM_WORKERS=4
+          export PYTHONDONTWRITEBYTECODE=1
+          if [[ "$AUDIT_MODE" == reference ]]; then
+            git apply --check /task/solution/gold_patch.diff
+            git apply /task/solution/gold_patch.diff
+          elif [[ "$AUDIT_MODE" != baseline ]]; then
+            exit 2
+          fi
+          git apply --check /task/tests/test_patch.patch
+          git apply /task/tests/test_patch.patch
+          python /audit/check.py
+          SH
+          failures=0
+          for mode in baseline reference; do
+            echo "::group::XEYEX audit $mode"
+            if docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+                --pids-limit 512 \
+                --mount "type=bind,src=$TASK_DIR,dst=/task,readonly" \
+                --mount "type=bind,src=$audit,dst=/audit,readonly" \
+                --env "AUDIT_MODE=$mode" \
+                --entrypoint /bin/bash "$TASK_IMAGE_ID" /audit/run.sh; then
+              echo "XEYEX $mode matched expected test outcomes."
+            else
+              failures=$((failures + 1))
+              echo "::error::XEYEX $mode did not match expected outcomes (inspect log)."
+            fi
+            echo "::endgroup::"
+          done
+          test "$failures" -eq 0
