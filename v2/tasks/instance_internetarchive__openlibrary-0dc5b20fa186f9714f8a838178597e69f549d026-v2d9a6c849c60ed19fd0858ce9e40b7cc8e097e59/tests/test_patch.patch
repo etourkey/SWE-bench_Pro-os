@@ -1,9 +1,9 @@
 diff --git a/openlibrary/catalog/marc/tests/test_alternate_names.py b/openlibrary/catalog/marc/tests/test_alternate_names.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..2e04ffbdf03b48c767ba4e49a83cd3cc8d9d2664
+index 0000000000000000000000000000000000000000..afc5b3940997ddacf0936ba68bf033a5ac540c12
 --- /dev/null
 +++ b/openlibrary/catalog/marc/tests/test_alternate_names.py
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,90 @@
 +import os
 +
 +import pytest
@@ -39,6 +39,7 @@ index 0000000000000000000000000000000000000000..2e04ffbdf03b48c767ba4e49a83cd3cc
 +        ('008', b'260101s2026    xx            000 0 eng d'),
 +        ('100', data_field('1 ', ('6', '880-01'), ('a', 'Test Author'))),
 +        ('245', data_field('10', ('a', 'Synthetic alternate-name test'))),
++        ('260', data_field('  ', ('a', 'Test City'), ('b', 'Test Publisher'), ('c', '2026'))),
 +        ('880', data_field('1 ', ('6', '100-01/$1'), ('a', 'テスト 著者'))),
 +        ('880', data_field('1 ', ('6', '100-01/(3/r'), ('a', 'مؤلف تجريبي'))),
 +        ('880', data_field('1 ', ('6', '100-01/$1'), ('a', 'テスト 著者'))),
@@ -73,7 +74,7 @@ index 0000000000000000000000000000000000000000..2e04ffbdf03b48c767ba4e49a83cd3cc
 +        author = edition['authors'][0]
 +        assert author['name'] == 'Test Author'
 +        # Order is not specified; sorting keeps duplicates visible.
-+        assert sorted(author['alternate_names']) == sorted(
++        assert sorted(author.get('alternate_names') or []) == sorted(
 +            ['テスト 著者', 'مؤلف تجريبي']
 +        )
 +
